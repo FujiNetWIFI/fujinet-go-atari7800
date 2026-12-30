@@ -1,0 +1,82 @@
+diff --git a/core/mame/MameHost.cpp b/core/mame/MameHost.cpp
+--- a/core/mame/MameHost.cpp
++++ b/core/mame/MameHost.cpp
+@@ -110,12 +110,19 @@ void CbStopped(void* user) { HostRef::Of(user)->OnStopped(); }
+ 
+ thread_local bool tOnEmulationThread = false;
+ 
++MameHost::Platform s_platform {};
++
+ } // namespace
+ 
+ // ---------------------------------------------------------------------------
+ // lifecycle
+ // ---------------------------------------------------------------------------
+ 
++void MameHost::SetPlatform(const Platform& platform)
++{
++	s_platform = platform;
++}
++
+ MameHost::MameHost()
+ {
+ 	_frame.assign((size_t)320 * 272, 0);
+@@ -555,6 +562,11 @@ void MameHost::Pace()
+ {
+ 	const int64_t frameNs = (int64_t)(1e9 / GetFps());
+ 
++	if(s_platform.pace) {
++		s_platform.pace(frameNs);        // the jobs run right after, with the input
++		return;
++	}
++
+ 	{
+ 		std::unique_lock<std::mutex> lock(_vsyncLock);
+ 		const int64_t now = MonoNs();
+@@ -614,6 +626,10 @@ void MameHost::OnAudio(const int16_t* in, int frames)
+ 	if(!in || frames <= 0) {
+ 		return;
+ 	}
++	if(s_platform.audio) {
++		s_platform.audio(in, frames);
++		return;
++	}
+ 	uint32_t w = _ringWrite.load(std::memory_order_relaxed);
+ 	const uint32_t r = _ringRead.load(std::memory_order_acquire);
+ 	const uint32_t fill = (w + AudioRingFrames - r) % AudioRingFrames;
+@@ -977,7 +993,11 @@ void MameHost::OnLog(int channel, const char* text)
+ 		return;
+ 	}
+ 	if(channel == FNGO_LOG_ERROR || verbose) {
+-		fputs(text, stderr);
++		if(s_platform.log) {
++			s_platform.log(text);
++		} else {
++			fputs(text, stderr);
++		}
+ 	}
+ 	std::lock_guard<std::mutex> lock(_logLock);
+ 	_log += text;
+diff --git a/core/mame/MameHost.h b/core/mame/MameHost.h
+--- a/core/mame/MameHost.h
++++ b/core/mame/MameHost.h
+@@ -84,6 +84,19 @@ public:
+ 		std::function<void()> onService;
+ 	};
+ 
++	// What the app does instead of the ring, the clock and the log here:
++	// `audio` takes MAME's samples as they are mixed (interleaved stereo at
++	// 48 kHz), `pace` waits at the end of a frame's work until the next is due,
++	// `log` takes MAME's errors. All on the emulation thread; NULL is the
++	// host's own. Set before any Start.
++	struct Platform
++	{
++		void (*audio)(const int16_t* stereo, int frames);
++		void (*pace)(int64_t frameNs);
++		void (*log)(const char* text);
++	};
++	static void SetPlatform(const Platform& platform);
++
+ 	MameHost();
+ 	~MameHost();
+ 

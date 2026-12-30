@@ -1,0 +1,55 @@
+diff --git a/core/include/a7800session.h b/core/include/a7800session.h
+--- a/core/include/a7800session.h
++++ b/core/include/a7800session.h
+@@ -214,6 +214,19 @@ int  a7800session_reboot_to_config(a7800session *s);
+  * worth having on a FujiNet cartridge). */
+ int  a7800session_eject(a7800session *s);
+ 
++/* The app's own calls; none waits for the machine. The running game's CRC-32,
++ * 0 for CONFIG; whether the cartridge is connected to a FujiNet; the exact
++ * frame rate, 0 while stopped; and the mailbox requests served since the last
++ * call, with how many of them took the console into a later frame. */
++uint32_t a7800session_cart_crc(const a7800session *s);
++int      a7800session_fujinet_link(const a7800session *s);
++double   a7800session_frame_hz(const a7800session *s);
++void     a7800session_cart_timing(const a7800session *s, unsigned *served, unsigned *late);
++/* The in-process FujiNet ended by itself, as its web page's Restart does; and
++ * its start again, under the running console. 0, or -1. */
++int      a7800session_fujinet_ended(const a7800session *s);
++int      a7800session_fujinet_restart(a7800session *s);
++
+ /* ---- video ---------------------------------------------------------------
+  * copy_frame copies the latest frame into dst (FB_WIDTH*FB_MAX_HEIGHT uint32
+  * XRGB8888 pixels) iff its serial differs from *serial_inout, updates it,
+diff --git a/core/src/session.cpp b/core/src/session.cpp
+--- a/core/src/session.cpp
++++ b/core/src/session.cpp
+@@ -912,6 +912,28 @@ extern "C" int a7800session_cart_status(a7800session* s, char* dst, int dstsz)
+ 	return snprintf(dst, static_cast<size_t>(dstsz), "link down");
+ }
+ 
++extern "C" uint32_t a7800session_cart_crc(const a7800session* s)
++{
++	fngo_mame_cart_status st;
++	return s->running && fngo_mame_fujinet_status(&st) && st.booted_image ? st.live_crc : 0;
++}
++
++extern "C" int a7800session_fujinet_link(const a7800session* s)
++{
++	fngo_mame_cart_status st;
++	return s->running && fngo_mame_fujinet_status(&st) && st.link_up;
++}
++
++extern "C" double a7800session_frame_hz(const a7800session* s)
++{
++	return s->running ? static_cast<MameHost*>(s->host)->GetFps() : 0.0;
++}
++
++extern "C" void a7800session_cart_timing(const a7800session*, unsigned* served, unsigned* late)
++{
++	fngo_mame_fujinet_timing(served, late);
++}
++
+ extern "C" int a7800session_cart_booted_game(a7800session* s)
+ {
+ 	if(!s->running) return 0;
